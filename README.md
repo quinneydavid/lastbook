@@ -41,6 +41,20 @@ The Linux release was tested on Ubuntu 24.04.5 in WSL2, including installation, 
 PDF reading, offline AI with citations, shutdown and uninstall. AI tests used the CPU. Native Linux GPU performance and
 other Linux distributions have not been validated for this release.
 
+## Arch Linux and Omarchy (build it yourself)
+
+There is no published Arch package yet. The Desktop build workflow (`.github/workflows/desktop-build.yml`) builds one for
+x86_64 PCs and for aarch64, which covers Omarchy on Apple Silicon Macs. To build it yourself on an up-to-date Arch or Arch Linux ARM:
+
+```bash
+sudo pacman -S --needed base-devel git cmake ninja shaderc vulkan-headers vulkan-icd-loader spirv-headers python python-pillow binutils file gcc pkgconf gstreamer zstd libarchive
+bash packaging/linux/build_arch_ci.sh          # the local AI's runner, then the package, into out/
+sudo pacman -U out/lastbook-*.pkg.tar.zst
+```
+
+The package uses Arch's own GTK, WebKitGTK and GStreamer, and bundles Python libraries for Arch's current Python.
+When Arch moves to a new Python version, rebuild the package. Your library and settings stay in your home folder, as on Ubuntu.
+
 ## What it does
 
 - **Guides first.** Short, curated guides for urgent needs (`content/topics/`), each pointing to real pages in the library
