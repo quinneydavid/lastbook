@@ -1,0 +1,116 @@
+# Desktop builds, with the local AI's runner, as downloadable workflow artifacts:
+#   arch-x86_64   Omarchy / Arch Linux on Intel and AMD PCs
+#   arch-aarch64  Omarchy / Arch Linux on Apple Silicon Macs (and other 64-bit Arm), built inside Arch Linux ARM
+#   macos         the native Mac app (Apple Silicon), on the self-hosted Mac runner
+# The Arch jobs run on GitHub's own machines, also for pull requests. The Mac job never runs for a pull request: it is a
+# self-hosted runner, and a public repo's pull requests must not run code there. Start it by hand (Actions > Desktop build >
+# Run workflow) or with a version tag.
+# Packs come from the published manifest on downloads.lastbook.org, the same one setup reads online.
+# Unsigned: the Mac app is ad-hoc signed only (no notarization); the Arch packages are not signed.
+name: Desktop build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-build.yml'
+      - 'packaging/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ARCH_TOOLS: base-devel git cmake ninja shaderc vulkan-headers vulkan-icd-loader spirv-headers python python-pillow binutils file gcc pkgconf gstreamer zstd libarchive
+
+jobs:
+  arch-x86_64:
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    timeout-minutes: 120
+    steps:
+      - name: Build tools
+        run: pacman -Syu --noconfirm --needed -q $ARCH_TOOLS
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build
+        run: bash packaging/linux/build_arch_ci.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lastbook-arch-x86_64
+          path: out/
+          if-no-files-found: error
+
+  arch-aarch64:
+    # GitHub's Arm runner, with the official Arch Linux ARM system (its signature checked) as the build container.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Arch Linux ARM
+        run: |
+          set -euo pipefail
+          # The project's own server has no valid HTTPS certificate, so the download is plain HTTP and its integrity comes from
+          # the signature, which must be a good one made by this key: Arch Linux ARM Build System <builder@archlinuxarm.org>.
+          KEY=68B3537F39A313B3E574D06777193F152BDBE6A6
+          curl -fsSL -o alarm.tar.gz http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+          curl -fsSL -o alarm.tar.gz.sig http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz.sig
+          export GNUPGHOME="$(mktemp -d)"
+          gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys "$KEY"
+          gpg --batch --status-fd 1 --verify alarm.tar.gz.sig alarm.tar.gz | tee gpg-status.txt
+          grep -q "^\[GNUPG:\] VALIDSIG .* $KEY\$\|^\[GNUPG:\] VALIDSIG $KEY " gpg-status.txt || { echo "not signed by $KEY" >&2; exit 1; }
+          rm -rf "$GNUPGHOME" gpg-status.txt
+          docker import alarm.tar.gz alarm:latest
+          rm alarm.tar.gz alarm.tar.gz.sig
+      - name: Build
+        run: |
+          docker run --rm -v "$PWD":/src -w /src -e ARCH_TOOLS alarm:latest bash -c '
+            set -euo pipefail
+            pacman-key --init >/dev/null && pacman-key --populate archlinuxarm >/dev/null
+            # pacman 7 downloads as user alpm under Landlock, which a container on the runner cannot apply (this container only)
+            sed -i -e "s/^DownloadUser/#DownloadUser/" -e "s/^\[options\]$/[options]\nDisableSandbox/" /etc/pacman.conf
+            pacman -Syu --noconfirm --needed -q $ARCH_TOOLS
+            bash packaging/linux/build_arch_ci.sh
+            chown -R '"$(id -u):$(id -g)"' .'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lastbook-arch-aarch64
+          path: out/
+          if-no-files-found: error
+
+  macos:
+    if: github.event_name != 'pull_request'
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          clean: true
+      - name: Packs manifest
+        run: |
+          mkdir -p derived/release
+          curl -fsS --proto '=https' -o derived/release/manifest-v1.json https://downloads.lastbook.org/manifest-v1.json
+      - name: Local AI runner (llama.cpp b12032, Metal)
+        run: bash packaging/llm/build_llm_macos.sh
+      - name: Build Lastbook.app
+        run: bash packaging/build_app_macos.sh
+      - name: Zip the app
+        run: |
+          mkdir -p out
+          APP="$(/bin/realpath derived/app-build/mac/Lastbook.app)"
+          ditto -c -k --keepParent "$APP" out/Lastbook-macos-arm64.zip
+          ( cd out && shasum -a 256 Lastbook-macos-arm64.zip | tee SHA256SUMS.txt )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lastbook-macos-arm64
+          path: out/
+          if-no-files-found: error

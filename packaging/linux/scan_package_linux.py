@@ -1,10 +1,11 @@
-"""Looks inside a built Lastbook .deb and exits 1 if it holds what must not ship (the Linux counterpart of scan_package_macos.py).
+"""Looks inside a built Lastbook .deb (or the Arch .pkg.tar.zst) and exits 1 if it holds what must not ship (the Linux counterpart of scan_package_macos.py).
 
   python3 scan_package_linux.py Lastbook_<version>_amd64.deb [--terms-file FILE]
+  python3 scan_package_linux.py lastbook-<version>-1-<x86_64|aarch64>.pkg.tar.zst [--terms-file FILE]
 
 Refused: test code, the old window, model libraries, the Mac and Windows shells, the remote_storage module, machine names (FILE: private
 words, one per line, kept out of this public script), /Users/... and /home/<name> paths, the household's area and working names in our
-own files (ship_edits.json), native code that is not x86-64 or that links a library from outside the package and the system, a socket in
+own files (ship_edits.json), native code that is not for the package's machine (x86-64, or AArch64 for an aarch64 Arch package) or that links a library from outside the package and the system, a socket in
 the local AI's runner, and in our own Python any network module outside the two ways out (setup's downloader and Check for updates) and
 the engine's request handler, which the app runs with no port. roots.pem must be there: without it setup downloads nothing.
 """
@@ -36,7 +37,7 @@ NET_ALLOWED = {
     'opt/lastbook/assistant.py',               # the server version's chat model; the app's chat is llm_local over pipes
 }
 SOCKET_CALLS = re.compile(r'^(socket|connect|bind|listen|accept4?|getaddrinfo|gethostbyname\w*|sendto|recvfrom|curl_\w+|SSL_\w+)$')
-SYSTEM_LIBS = re.compile(r'^(libc|libm|libdl|libpthread|librt|libstdc\+\+|libgcc_s|libgomp|libvulkan|ld-linux-x86-64|libz|libgstreamer-1\.0|libgstbase-1\.0|libglib-2\.0|libgobject-2\.0)\.so')
+SYSTEM_LIBS = re.compile(r'^(libc|libm|libdl|libpthread|librt|libstdc\+\+|libgcc_s|libgomp|libvulkan|ld-linux-x86-64|ld-linux-aarch64|libz|libgstreamer-1\.0|libgstbase-1\.0|libglib-2\.0|libgobject-2\.0)\.so')
 
 
 def bad_name(name):
@@ -68,11 +69,18 @@ def main():
     household = re.compile('|'.join(ship['forbidden']).encode(), re.I)
     problems, remote_hits, user_paths, net_report = [], {}, {}, {}
     n_files = n_elf = 0
+    machine = 'AArch64' if a.deb.name.endswith('-aarch64.pkg.tar.zst') else 'X86-64'     # as readelf -h names them
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        subprocess.run(['dpkg-deb', '-x', str(a.deb), str(root)], check=True)
-        control = subprocess.run(['dpkg-deb', '-f', str(a.deb)], capture_output=True, text=True, check=True).stdout
-        print(control.split('\nDescription')[0])
+        if a.deb.name.endswith('.pkg.tar.zst'):
+            subprocess.run(['bsdtar', '-xf', str(a.deb), '-C', str(root)], check=True)
+            print((root / '.PKGINFO').read_text(encoding='utf-8').strip())
+            for meta in ('.PKGINFO', '.MTREE'):
+                (root / meta).unlink()
+        else:
+            subprocess.run(['dpkg-deb', '-x', str(a.deb), str(root)], check=True)
+            control = subprocess.run(['dpkg-deb', '-f', str(a.deb)], capture_output=True, text=True, check=True).stdout
+            print(control.split('\nDescription')[0])
         packaged = {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file() or p.is_symlink()}
         for rel in sorted(packaged):
             p = root / rel
@@ -111,8 +119,8 @@ def main():
             if data[:4] == b'\x7fELF':
                 n_elf += 1
                 head = subprocess.run(['readelf', '-h', str(p)], capture_output=True, text=True).stdout
-                if 'X86-64' not in head:
-                    problems.append(f'not x86-64: {rel}')
+                if machine not in head:
+                    problems.append(f'not {machine}: {rel}')
                 dyn = subprocess.run(['readelf', '-d', str(p)], capture_output=True, text=True).stdout
                 beside = {q.name for q in p.parent.iterdir()}
                 for lib in re.findall(r'\(NEEDED\)\s+Shared library: \[([^\]]+)\]', dyn):
