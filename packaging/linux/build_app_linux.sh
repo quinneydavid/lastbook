@@ -49,7 +49,9 @@ if [ "$PKG" = deb ]; then
     apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 python3-venv python3-pil dpkg-dev binutils file gcc pkg-config libgstreamer1.0-dev >/dev/null
   fi
 else
-  [ "${OS%% *}" = arch ] || { echo "build on Arch Linux (this is $OS): the wheels must match its python" >&2; exit 1; }
+  # Arch Linux is ID=arch; Arch Linux ARM is ID=archarm with ID_LIKE=arch
+  (. /etc/os-release; case " $ID ${ID_LIKE:-} " in *" arch "* | *" archarm "*) ;; *) exit 1 ;; esac) \
+    || { echo "build on Arch Linux (this is $OS): the wheels must match its python" >&2; exit 1; }
   if [ "$(id -u)" = 0 ] && ! { python3 -c 'import venv, PIL' 2>/dev/null && pkg-config --exists gstreamer-base-1.0 && command -v zstd bsdtar >/dev/null; }; then
     pacman -Syu --noconfirm --needed -q python python-pillow binutils file gcc pkgconf gstreamer zstd libarchive >/dev/null
   fi
