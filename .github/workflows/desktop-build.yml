@@ -58,11 +58,16 @@ jobs:
       - name: Arch Linux ARM
         run: |
           set -euo pipefail
-          curl -fsSL --proto '=https' -o alarm.tar.gz https://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
-          curl -fsSL --proto '=https' -o alarm.tar.gz.sig https://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz.sig
-          # Arch Linux ARM Build System <builder@archlinuxarm.org>
-          gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys 68B3537F39A313B3E574D06777193F152BDBE6A6
-          gpg --batch --verify alarm.tar.gz.sig alarm.tar.gz
+          # The project's own server has no valid HTTPS certificate, so the download is plain HTTP and its integrity comes from
+          # the signature, which must be a good one made by this key: Arch Linux ARM Build System <builder@archlinuxarm.org>.
+          KEY=68B3537F39A313B3E574D06777193F152BDBE6A6
+          curl -fsSL -o alarm.tar.gz http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+          curl -fsSL -o alarm.tar.gz.sig http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz.sig
+          export GNUPGHOME="$(mktemp -d)"
+          gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys "$KEY"
+          gpg --batch --status-fd 1 --verify alarm.tar.gz.sig alarm.tar.gz | tee gpg-status.txt
+          grep -q "^\[GNUPG:\] VALIDSIG .* $KEY\$\|^\[GNUPG:\] VALIDSIG $KEY " gpg-status.txt || { echo "not signed by $KEY" >&2; exit 1; }
+          rm -rf "$GNUPGHOME" gpg-status.txt
           docker import alarm.tar.gz alarm:latest
           rm alarm.tar.gz alarm.tar.gz.sig
       - name: Build
