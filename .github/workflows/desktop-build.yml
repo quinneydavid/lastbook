@@ -75,6 +75,8 @@ jobs:
           docker run --rm -v "$PWD":/src -w /src -e ARCH_TOOLS alarm:latest bash -c '
             set -euo pipefail
             pacman-key --init >/dev/null && pacman-key --populate archlinuxarm >/dev/null
+            # pacman 7 downloads as user alpm under Landlock, which a container on the runner cannot apply (this container only)
+            sed -i -e "s/^DownloadUser/#DownloadUser/" -e "s/^\[options\]$/[options]\nDisableSandbox/" /etc/pacman.conf
             pacman -Syu --noconfirm --needed -q $ARCH_TOOLS
             bash packaging/linux/build_arch_ci.sh
             chown -R '"$(id -u):$(id -g)"' .'
