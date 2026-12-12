@@ -42,7 +42,7 @@ if [ "$PKG" = deb ]; then
 else
   case "$MACHINE" in x86_64 | aarch64) ;; *) echo "build the Arch package on x86_64 or aarch64" >&2; exit 1 ;; esac
 fi
-OS="$(. /etc/os-release; echo "$ID $VERSION_ID")"
+OS="$(. /etc/os-release; echo "$ID ${VERSION_ID:-}")"
 if [ "$PKG" = deb ]; then
   [ "$OS" = "ubuntu 24.04" ] || { echo "build on Ubuntu 24.04 (this is $OS): the wheels must match its python3" >&2; exit 1; }
   if [ "$(id -u)" = 0 ] && ! { python3 -c 'import venv, PIL' 2>/dev/null && pkg-config --exists gstreamer-base-1.0; }; then
